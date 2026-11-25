@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "industrial-ad"
+version = "0.1.0"
+description = "Benchmarking supervised and unsupervised visual anomaly detection for industrial inspection"
+readme = "README.md"
+requires-python = ">=3.10"
+# authors = [{ name = "Yaşar" }, { name = "İbrahim" }]
+
+# torch / torchvision are pulled in by anomalib; on Colab the preinstalled
+# CUDA builds already satisfy them, so they are not listed explicitly.
+dependencies = [
+    "anomalib",
+    "numpy",
+    "pandas",
+    "scikit-learn",
+    "opencv-python",
+    "matplotlib",
+    "pyyaml",
+    "grad-cam",
+]
+
+[project.optional-dependencies]
+app = ["gradio"]
+dev = ["pytest", "ruff"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
