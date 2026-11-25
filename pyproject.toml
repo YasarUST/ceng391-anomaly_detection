@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Benchmarking supervised and unsupervised visual anomaly detection for industrial inspection"
 readme = "README.md"
 requires-python = ">=3.10"
-# authors = [{ name = "Yaşar" }, { name = "İbrahim" }]
+authors = [{ name = "Yaşar" }, { name = "İbrahim" }]
 
 # torch / torchvision are pulled in by anomalib; on Colab the preinstalled
 # CUDA builds already satisfy them, so they are not listed explicitly.

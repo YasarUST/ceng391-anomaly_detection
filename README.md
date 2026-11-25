@@ -61,8 +61,8 @@ from google.colab import drive, userdata
 drive.mount('/content/drive')
 
 token = userdata.get('GITHUB_TOKEN')   # stored in Colab "Secrets", never in the notebook
-!git clone https://{token}@github.com/<USER>/391-anomaly_detection.git
-%cd 391-anomaly_detection
+!git clone https://{token}@github.com/YasarUST/ceng391-anomaly_detection.git
+%cd ceng391-anomaly_detection
 !pip install -q -e ".[app]"
 ```
 
