@@ -22,8 +22,13 @@ Datasets are **not** stored in this repository.
 | VisA | Second benchmark / transfer | CC BY 4.0 |
 | MVTec AD 2 | Natural illumination shift | CC BY-NC-SA 4.0 |
 
-Download MVTec AD and extract it to Google Drive under `MyDrive/391/data/mvtec`.
-Pass the path to scripts with `--data_root`; never hard-code local paths.
+Keep only the **unextracted archive** on Google Drive:
+`MyDrive/391/data/archives/mvtec_anomaly_detection.tar.xz`.
+At the start of each Colab session, copy it to the local disk and extract it under
+`/content/data/mvtec` (see [Running on Colab](#running-on-colab)). Reading thousands of
+small files directly from the Drive mount is very slow; one large copy is fast.
+
+Pass the dataset path to scripts with `--data_root`; never hard-code local paths.
 
 **Focus categories:** `metal_nut`, `screw`, `tile`, `transistor`, `cable`, `carpet`
 (MVTec AD), `capsules`, `pcb1` (VisA).
@@ -64,7 +69,21 @@ token = userdata.get('GITHUB_TOKEN')   # stored in Colab "Secrets", never in the
 !git clone https://{token}@github.com/YasarUST/ceng391-anomaly_detection.git
 %cd ceng391-anomaly_detection
 !pip install -q -e ".[app]"
+
+# Extract the dataset to the fast local disk (once per session)
+import os
+ARCHIVE   = "/content/drive/MyDrive/391/data/archives/mvtec_anomaly_detection.tar.xz"
+DATA_ROOT = "/content/data/mvtec"
+CATEGORIES = "metal_nut screw tile transistor cable carpet"
+if not os.path.exists(DATA_ROOT):
+    os.makedirs(DATA_ROOT)
+    !cp "{ARCHIVE}" /content/mvtec.tar.xz
+    !tar -xf /content/mvtec.tar.xz -C {DATA_ROOT} {CATEGORIES}
+    !rm /content/mvtec.tar.xz
 ```
+
+Checkpoints and other outputs that must survive the session are written to Drive under
+`MyDrive/391/checkpoints/<model>/<category>/seed<N>/` and `MyDrive/391/outputs/`.
 
 ## Local install
 
