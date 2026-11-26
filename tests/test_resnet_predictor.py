@@ -47,3 +47,14 @@ def test_resnet_predictor_does_not_change_weights(ckpt):
     p.score_and_map(np.zeros((64, 64, 3), dtype=np.uint8))
     after = p.model.state_dict()
     assert all(torch.equal(before[k], after[k]) for k in before)
+
+
+def test_resnet_batch_equals_single(ckpt):
+    p = ResNetPredictor(ckpt, device="cpu")
+    rng = np.random.default_rng(1)
+    imgs = [rng.integers(0, 256, size=(80, 80, 3), dtype=np.uint8) for _ in range(3)]
+    scores, maps = p.predict_batch(imgs)
+    for img, s, m in zip(imgs, scores, maps):
+        s1, m1 = p.score_and_map(img)
+        assert s == pytest.approx(s1, abs=1e-5)
+        np.testing.assert_allclose(m, m1, rtol=1e-4, atol=1e-5)

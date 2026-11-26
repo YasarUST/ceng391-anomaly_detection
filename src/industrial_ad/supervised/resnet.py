@@ -52,7 +52,12 @@ class ResNetPredictor(Predictor):
         self.cam = GradCAM(self.model, self.model.layer4)
 
     def _score_and_map(self, img: np.ndarray) -> tuple[float, np.ndarray]:
-        x = self.transform(Image.fromarray(img)).unsqueeze(0).to(self.device)
+        scores, maps = self._score_and_map_batch([img])
+        return scores[0], maps[0]
+
+    def _score_and_map_batch(self, imgs: list[np.ndarray]) -> tuple[list[float], list]:
+        # Every image is resized to image_size, so they stack into one batch -> one forward.
+        x = torch.stack([self.transform(Image.fromarray(img)) for img in imgs]).to(self.device)
         logits, cam = self.cam(x, class_idx=NG_CLASS)
-        score = torch.softmax(logits, dim=1)[0, NG_CLASS].item()
-        return score, cam[0].cpu().numpy()
+        scores = torch.softmax(logits, dim=1)[:, NG_CLASS].cpu().tolist()
+        return scores, list(cam.cpu().numpy())

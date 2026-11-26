@@ -57,3 +57,18 @@ def test_resize_map_keeps_values_in_range():
     big = resize_map(small, (100, 60))
     assert big.shape == (100, 60) and big.dtype == np.float32
     assert big.min() >= 0.0 and big.max() <= 3.0
+
+
+def test_predict_batch_matches_single_predictions():
+    p = ConstantPredictor(0.3)
+    scores, maps = p.predict_batch([_img(40, 20), _img(40, 20)])
+    assert scores.shape == (2,) and maps.shape == (2, 40, 20) and maps.dtype == np.float32
+    np.testing.assert_array_equal(maps[0], p.score_and_map(_img(40, 20))[1])
+
+
+def test_predict_batch_out_size_and_mixed_sizes():
+    p = ConstantPredictor(0.3)
+    _, maps = p.predict_batch([_img(40, 20), _img(30, 30)], out_size=16)
+    assert maps.shape == (2, 16, 16)
+    with pytest.raises(ValueError):  # different sizes, no common out_size
+        p.predict_batch([_img(40, 20), _img(30, 30)])
