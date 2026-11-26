@@ -189,7 +189,8 @@ def main() -> None:
         "predict_seconds": round(predict_seconds, 1),
         "config": {k: v for k, v in vars(args).items()
                    if k not in {"data_root", "view_root", "out_dir", "local_dir"}},
-        **{k: round(v, 4) for k, v in results.items()},
+        # Round metrics for readability, never thresholds: small-scale scores would collapse to 0.
+        **{k: v if "threshold" in k else round(v, 4) for k, v in results.items()},
     }
     print(json.dumps(summary, indent=2))  # print first: results survive any I/O error below
 
