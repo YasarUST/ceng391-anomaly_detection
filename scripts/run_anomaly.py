@@ -1,8 +1,8 @@
-"""Run PatchCore (Anomalib 2.x) on one MVTec AD category with our fixed split.
+"""Run an Anomalib 2.x anomaly model (PatchCore or PaDiM) on one MVTec AD category.
 
 Example (Colab, GPU):
-    python scripts/run_patchcore.py --category metal_nut --data_root /content/data/mvtec \
-        --out_dir /content/drive/MyDrive/391/outputs/patchcore
+    python scripts/run_anomaly.py --model patchcore --category metal_nut \
+        --data_root /content/data/mvtec --out_dir /content/drive/MyDrive/391/outputs
 
 Protocol
 - Fit on ``split == train`` only (normal images).
@@ -11,10 +11,12 @@ Protocol
 - Anomalib's post-processing (score normalization), metrics and visualizer are disabled, so raw
   scores go straight into our metrics, exactly as for the supervised models.
 - No center crop: the whole image is scored, so border defects are not cut away.
+- Backbone and layers default to each model's Anomalib defaults
+  (PatchCore: wide_resnet50_2, layer2+3; PaDiM: resnet18, layer1-3).
 
-Writes ``metrics.json`` and ``predictions.npz`` to ``<local_dir>/<category>/seed<N>/`` and
-copies them to ``<out_dir>/<category>/seed<N>/``. Writing locally first is faster, and results
-are not lost if the Drive mount misbehaves.
+Writes ``metrics.json`` and ``predictions.npz`` to ``<local_dir>/<model>/<category>/seed<N>/``
+and copies them to ``<out_dir>/<model>/<category>/seed<N>/``. Writing locally first is faster,
+and results are not lost if the Drive mount misbehaves.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ import cv2
 import numpy as np
 from anomalib.data import Folder
 from anomalib.engine import Engine
-from anomalib.models import Patchcore
+from anomalib.models import Padim, Patchcore
 from anomalib.pre_processing import PreProcessor
 from lightning.pytorch import seed_everything
 from torchvision.transforms import v2
@@ -40,28 +42,47 @@ from industrial_ad.eval.metrics import evaluate, threshold_from_normal
 
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
+MODELS = {"patchcore": Patchcore, "padim": Padim}
 
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--model", required=True, choices=sorted(MODELS))
     p.add_argument("--category", required=True)
     p.add_argument("--data_root", required=True, help="folder that contains the categories")
     p.add_argument("--splits_dir", default="data/splits/mvtec")
     p.add_argument("--view_root", default="/content/views/mvtec")
     p.add_argument("--out_dir", required=True, help="final copy of metrics/predictions (Drive)")
-    p.add_argument("--local_dir", default="/content/runs/patchcore",
+    p.add_argument("--local_dir", default="/content/runs",
                    help="fast local disk for Anomalib/Lightning files and the first copy")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--image_size", type=int, default=256)
     p.add_argument("--eval_size", type=int, default=256, help="masks/maps are compared at this size")
-    p.add_argument("--backbone", default="wide_resnet50_2")
-    p.add_argument("--layers", nargs="+", default=["layer2", "layer3"])
-    p.add_argument("--coreset_ratio", type=float, default=0.1)
-    p.add_argument("--num_neighbors", type=int, default=9)
+    p.add_argument("--backbone", default=None, help="default: the model's Anomalib default")
+    p.add_argument("--layers", nargs="+", default=None, help="default: the model's Anomalib default")
+    p.add_argument("--coreset_ratio", type=float, default=0.1, help="PatchCore only")
+    p.add_argument("--num_neighbors", type=int, default=9, help="PatchCore only")
     p.add_argument("--batch_size", type=int, default=32)
     p.add_argument("--num_workers", type=int, default=2)
     return p.parse_args()
+
+
+def build_model(args):
+    """Anomalib model with our pre-processing and Anomalib's post-processing turned off."""
+    pre_processor = PreProcessor(transform=v2.Compose([
+        v2.Resize((args.image_size, args.image_size), antialias=True),
+        v2.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
+    ]))
+    kwargs = dict(pre_processor=pre_processor, post_processor=False, evaluator=False,
+                  visualizer=False)
+    if args.backbone is not None:
+        kwargs["backbone"] = args.backbone
+    if args.layers is not None:
+        kwargs["layers"] = args.layers
+    if args.model == "patchcore":
+        kwargs.update(coreset_sampling_ratio=args.coreset_ratio, num_neighbors=args.num_neighbors)
+    return MODELS[args.model](**kwargs)
 
 
 def make_datamodule(args, view: Path, test_normal_dir: str) -> Folder:
@@ -120,27 +141,13 @@ def main() -> None:
     view = build_folder_view(csv_path, args.data_root, args.view_root)
     print("view:", view, count_view(view).to_dict())
 
-    pre_processor = PreProcessor(transform=v2.Compose([
-        v2.Resize((args.image_size, args.image_size), antialias=True),
-        v2.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
-    ]))
-    model = Patchcore(
-        backbone=args.backbone,
-        layers=args.layers,
-        coreset_sampling_ratio=args.coreset_ratio,
-        num_neighbors=args.num_neighbors,
-        pre_processor=pre_processor,
-        post_processor=False,
-        evaluator=False,
-        visualizer=False,
-    )
-
-    run_name = Path(args.category) / f"seed{args.seed}"
+    model = build_model(args)
+    run_name = Path(args.model) / args.category / f"seed{args.seed}"
     run_dir = Path(args.local_dir) / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     engine = Engine(default_root_dir=str(run_dir / "anomalib"), accelerator="auto", devices=1)
 
-    # 1) Fit: fills the memory bank from train/good.
+    # 1) Fit on train/good (PatchCore: memory bank, PaDiM: per-patch Gaussians).
     dm_test = make_datamodule(args, view, test_normal_dir="test/good")
     t0 = time.time()
     engine.fit(model=model, datamodule=dm_test)
@@ -172,7 +179,7 @@ def main() -> None:
 
     results = evaluate(labels, scores, masks, maps, threshold=threshold)
     summary = {
-        "model": "patchcore",
+        "model": args.model,
         "category": args.category,
         "seed": args.seed,
         "n_test": int(len(test)),
