@@ -45,26 +45,38 @@ def test_class_weights_reject_missing_class():
         class_weights([0, 0, 0])
 
 
-def test_train_smoke_writes_checkpoint(fake_run):
+def test_final_run_uses_all_sup_train(fake_run):
+    # Fake split: train 9 + val 1 normal; sup_train 3 scratch + 3 bent.
     result = train(fake_run)
     run_dir = Path(result["run_dir"])
     assert run_dir == Path(fake_run.out_root) / "resnet50" / "metal_nut" / "seed42"
-    for name in ("final.pt", "best.pt", "config.json", "history.json"):
+    assert result["n_train"] == 9 + 6  # every sup_train image is trained on
+    assert result["n_val"] == 1        # val = normal images only
+    for name in ("final.pt", "config.json", "history.json"):
         assert (run_dir / name).is_file()
-    assert len(json.loads((run_dir / "history.json").read_text())) == 1
+    assert not (run_dir / "best.pt").exists()
+    history = json.loads((run_dir / "history.json").read_text())
+    assert len(history) == 1 and history[0]["val_auroc"] is None  # one class -> undefined
 
     model = load_resnet50(result["final_ckpt"])
     with torch.no_grad():
         assert model(torch.zeros(1, 3, 64, 64)).shape == (1, 2)
 
 
-def test_best_checkpoint_is_lowest_val_loss_epoch(fake_run):
+def test_diagnostic_run_holds_out_sup_val_in_separate_folder(fake_run):
+    fake_run.sup_val_ratio = 0.2
     fake_run.epochs = 3
     result = train(fake_run)
+    assert Path(result["run_dir"]) == (Path(fake_run.out_root) / "resnet50_diag" / "metal_nut"
+                                       / "seed42")
+    assert result["n_train"] == 9 + 4  # one image per defect type held out
+    assert result["n_val"] == 1 + 2
+    assert all(h["val_auroc"] is not None for h in result["history"])
+
+    # best.pt = epoch with the lowest val loss.
     losses = [h["val_loss"] for h in result["history"]]
-    expected = losses.index(min(losses)) + 1  # epochs are 1-based
     ckpt = torch.load(Path(result["run_dir"]) / "best.pt", weights_only=False)
-    assert result["best_epoch"] == ckpt["epoch"] == expected
+    assert result["best_epoch"] == ckpt["epoch"] == losses.index(min(losses)) + 1
     assert ckpt["val_loss"] == min(losses)
 
 
@@ -79,3 +91,4 @@ def test_final_checkpoint_is_last_epoch(fake_run):
 def test_parse_args_defaults():
     cfg = parse_args(["--category", "screw", "--data_root", "d", "--out_root", "o"])
     assert cfg.pretrained and cfg.seed == 42 and cfg.epochs == 30
+    assert not cfg.diagnostic

@@ -6,20 +6,32 @@ Example (Colab):
         --data_root /content/data/mvtec \
         --out_root /content/drive/MyDrive/391/checkpoints
 
-Writes to ``<out_root>/resnet50/<category>/seed<N>/``:
+Two modes
+---------
+Final run (default, ``--sup_val_ratio 0``) -> ``<out_root>/resnet50/<category>/seed<N>/``
+    Trains on ``train`` + *all* of ``sup_train``. Validation = ``val`` (normal only), logged
+    for monitoring; its scores later set the OK/NG threshold (eval.threshold_from_normal), so
+    ``val`` is never trained on. This is the model that is reported and used in the demo.
+
+Diagnostic run (``--sup_val_ratio 0.2``) -> ``<out_root>/resnet50_diag/<category>/seed<N>/``
+    Holds out 20 % of ``sup_train`` per defect type as ``sup_val`` so validation has defective
+    images too and val AUROC can be plotted. For choosing hyper-parameters (epochs, lr, ...)
+    only. Kept in a separate folder so it never overwrites a final checkpoint.
+
+Why diagnostic runs are not reported: with so few defective images, holding some out costs the
+supervised model a large share of its training data (e.g. transistor has only 20).
+
+Files written:
     final.pt      weights after the last epoch  <- the model used for predict / eval
-    best.pt       weights of the epoch with the lowest validation loss (comparison only)
+    best.pt       diagnostic runs only: epoch with the lowest val loss (comparison only)
     config.json   every setting used for the run
-    history.json  per-epoch train loss / val loss / val AUROC
+    history.json  per-epoch train loss / val loss / val AUROC (AUROC only if val has defects)
 
 Why the last epoch and not the "best" one: the validation set is tiny (e.g. metal_nut: 22
 normal + 8 defective), so val AUROC saturates at 1.0 and val loss jumps from epoch to epoch;
 picking the extreme of such a noisy curve mostly picks noise. Training for a fixed number of
 epochs with a cosine schedule and keeping the final weights is the more reliable choice here.
-Validation is still logged every epoch to check that training behaves.
 
-Training data   : ``train`` (normal) + ``sup_train`` minus its held-out 20 % (defective).
-Validation data : ``val`` (normal) + ``sup_val`` (the held-out 20 % of ``sup_train``).
 The ``test`` split is never touched here; final metrics come from the eval module.
 """
 
@@ -62,13 +74,18 @@ class TrainConfig:
     lr: float = 1e-4
     weight_decay: float = 1e-4
     image_size: int = 224
-    sup_val_ratio: float = 0.2
+    sup_val_ratio: float = 0.0  # 0 = final run; > 0 = diagnostic run (see module docstring)
     num_workers: int = 2
     pretrained: bool = True
 
     @property
+    def diagnostic(self) -> bool:
+        return self.sup_val_ratio > 0
+
+    @property
     def run_dir(self) -> Path:
-        return Path(self.out_root) / MODEL_NAME / self.category / f"seed{self.seed}"
+        model_dir = f"{MODEL_NAME}_diag" if self.diagnostic else MODEL_NAME
+        return Path(self.out_root) / model_dir / self.category / f"seed{self.seed}"
 
 
 def set_seed(seed: int) -> None:
@@ -125,7 +142,9 @@ def train(cfg: TrainConfig) -> dict:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     csv = cfg.split_csv or f"data/splits/mvtec/{cfg.category}.csv"
-    df = split_sup_train(load_split(csv), val_ratio=cfg.sup_val_ratio, seed=cfg.seed)
+    df = load_split(csv)
+    if cfg.diagnostic:
+        df = split_sup_train(df, val_ratio=cfg.sup_val_ratio, seed=cfg.seed)
 
     train_ds = DefectClassificationDataset(df, cfg.data_root, ("train", "sup_train"),
                                            build_transforms(True, cfg.image_size))
@@ -161,14 +180,17 @@ def train(cfg: TrainConfig) -> dict:
 
         # Logged for monitoring only. With few defective val images AUROC saturates
         # (one mis-ordered pair = a big jump), so it is not used to pick the checkpoint.
-        val_auroc = float(roc_auc_score(val_targets, val_scores))
+        # Undefined in final runs, where val has normal images only.
+        val_auroc = (float(roc_auc_score(val_targets, val_scores))
+                     if len(set(val_targets.tolist())) == 2 else None)
         history.append({"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss,
                         "val_auroc": val_auroc})
+        auroc_txt = f"{val_auroc:.4f}" if val_auroc is not None else "n/a"
         print(f"epoch {epoch:3d}/{cfg.epochs}  train_loss={train_loss:.4f}  "
-              f"val_loss={val_loss:.4f}  val_auroc={val_auroc:.4f}  ({time.time() - t0:.0f}s)")
+              f"val_loss={val_loss:.4f}  val_auroc={auroc_txt}  ({time.time() - t0:.0f}s)")
 
         # best.pt is kept for comparison only; the small val set makes it noisy (see docstring).
-        if val_loss < best_loss:
+        if cfg.diagnostic and val_loss < best_loss:
             best_loss, best_epoch = val_loss, epoch
             _save(model, cfg, history[-1], run_dir / "best.pt")
 
@@ -177,10 +199,14 @@ def train(cfg: TrainConfig) -> dict:
     # The model actually used downstream: weights after the last epoch, when the cosine
     # schedule has brought the learning rate to ~0 and training has settled.
     _save(model, cfg, history[-1], run_dir / FINAL_CKPT)
-    print(f"final model (epoch {cfg.epochs}) saved to {run_dir / FINAL_CKPT}  "
-          f"[lowest val_loss was epoch {best_epoch}: {best_loss:.4f}, kept as best.pt]")
-    return {"final_ckpt": str(run_dir / FINAL_CKPT), "best_epoch": best_epoch,
-            "best_val_loss": best_loss, "run_dir": str(run_dir), "history": history}
+    print(f"final model (epoch {cfg.epochs}) saved to {run_dir / FINAL_CKPT}")
+    result = {"final_ckpt": str(run_dir / FINAL_CKPT), "run_dir": str(run_dir),
+              "n_train": len(train_ds), "n_val": len(val_ds), "history": history}
+    if cfg.diagnostic:
+        print(f"[diagnostic] lowest val_loss was epoch {best_epoch}: {best_loss:.4f}, "
+              f"kept as best.pt")
+        result.update(best_epoch=best_epoch, best_val_loss=best_loss)
+    return result
 
 
 def _save(model: nn.Module, cfg: TrainConfig, metrics: dict, path: Path) -> None:
@@ -199,6 +225,8 @@ def parse_args(argv: list[str] | None = None) -> TrainConfig:
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--weight_decay", type=float, default=1e-4)
     p.add_argument("--image_size", type=int, default=224)
+    p.add_argument("--sup_val_ratio", type=float, default=0.0,
+                   help="0 = final run (all sup_train); e.g. 0.2 = diagnostic run")
     p.add_argument("--num_workers", type=int, default=2)
     p.add_argument("--no_pretrained", dest="pretrained", action="store_false")
     return TrainConfig(**vars(p.parse_args(argv)))

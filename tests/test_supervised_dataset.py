@@ -93,5 +93,13 @@ def test_split_sup_train_is_stratified_and_leak_free(split_df):
     for split in ("sup_train", SUP_VAL):
         assert set(out.loc[out["split"] == split, "defect_type"]) == {"scratch", "bent"}
 
+    # Training and validation sets built the way train.py builds them share no image,
+    # and neither touches test.
+    train_paths = set(out.loc[out["split"].isin(["train", "sup_train"]), "path"])
+    val_paths = set(out.loc[out["split"].isin(["val", SUP_VAL]), "path"])
+    test_paths = set(out.loc[out["split"] == "test", "path"])
+    assert train_paths.isdisjoint(val_paths)
+    assert test_paths.isdisjoint(train_paths | val_paths)
+
     # Deterministic for a fixed seed.
     assert out.equals(split_sup_train(split_df, val_ratio=0.2, seed=42))
