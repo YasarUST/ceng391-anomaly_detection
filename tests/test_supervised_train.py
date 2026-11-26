@@ -58,6 +58,16 @@ def test_train_smoke_writes_checkpoint(fake_run):
         assert model(torch.zeros(1, 3, 64, 64)).shape == (1, 2)
 
 
+def test_best_checkpoint_is_lowest_val_loss_epoch(fake_run):
+    fake_run.epochs = 3
+    result = train(fake_run)
+    losses = [h["val_loss"] for h in result["history"]]
+    expected = losses.index(min(losses)) + 1  # epochs are 1-based
+    ckpt = torch.load(Path(result["run_dir"]) / "best.pt", weights_only=False)
+    assert result["best_epoch"] == ckpt["epoch"] == expected
+    assert ckpt["val_loss"] == min(losses)
+
+
 def test_parse_args_defaults():
     cfg = parse_args(["--category", "screw", "--data_root", "d", "--out_root", "o"])
     assert cfg.pretrained and cfg.seed == 42 and cfg.epochs == 30

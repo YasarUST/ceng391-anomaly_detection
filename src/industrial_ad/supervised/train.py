@@ -7,7 +7,7 @@ Example (Colab):
         --out_root /content/drive/MyDrive/391/checkpoints
 
 Writes to ``<out_root>/resnet50/<category>/seed<N>/``:
-    best.pt       weights of the epoch with the best validation AUROC
+    best.pt       weights of the epoch with the lowest validation loss
     config.json   every setting used for the run
     history.json  per-epoch train loss / val loss / val AUROC
 
@@ -144,31 +144,34 @@ def train(cfg: TrainConfig) -> dict:
     print(f"device={device}  train={len(train_ds)} (NG={sum(train_ds.labels)})  "
           f"val={len(val_ds)} (NG={sum(val_ds.labels)})  -> {run_dir}")
 
-    history, best_auroc = [], -1.0
+    history, best_loss, best_epoch = [], float("inf"), 0
     for epoch in range(1, cfg.epochs + 1):
         t0 = time.time()
         train_loss, _, _ = run_epoch(model, train_loader, criterion, device, optimizer)
         val_loss, val_scores, val_targets = run_epoch(model, val_loader, criterion, device)
         scheduler.step()
 
-        # AUROC is threshold-free, so it is a fair model-selection signal before the
-        # OK/NG threshold is chosen. (Model selection only; reported metrics use eval/.)
+        # Logged for monitoring only. With few defective val images AUROC saturates
+        # (one mis-ordered pair = a big jump), so it is not used to pick the checkpoint.
         val_auroc = float(roc_auc_score(val_targets, val_scores))
         history.append({"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss,
                         "val_auroc": val_auroc})
         print(f"epoch {epoch:3d}/{cfg.epochs}  train_loss={train_loss:.4f}  "
               f"val_loss={val_loss:.4f}  val_auroc={val_auroc:.4f}  ({time.time() - t0:.0f}s)")
 
-        # ">" keeps the earliest epoch on ties (val AUROC often saturates at 1.0 on MVTec).
-        if val_auroc > best_auroc:
-            best_auroc = val_auroc
+        # Model selection on validation loss: it uses the predicted probabilities, not just
+        # their ranking, so it moves smoothly instead of jumping between 0.99 and 1.0.
+        if val_loss < best_loss:
+            best_loss, best_epoch = val_loss, epoch
             torch.save({"model_state": model.state_dict(), "epoch": epoch,
-                        "val_auroc": val_auroc, "config": asdict(cfg)}, run_dir / "best.pt")
+                        "val_loss": val_loss, "val_auroc": val_auroc, "config": asdict(cfg)},
+                       run_dir / "best.pt")
 
         (run_dir / "history.json").write_text(json.dumps(history, indent=2))
 
-    print(f"best val_auroc={best_auroc:.4f}  saved to {run_dir / 'best.pt'}")
-    return {"best_val_auroc": best_auroc, "run_dir": str(run_dir), "history": history}
+    print(f"best epoch {best_epoch}  val_loss={best_loss:.4f}  saved to {run_dir / 'best.pt'}")
+    return {"best_epoch": best_epoch, "best_val_loss": best_loss, "run_dir": str(run_dir),
+            "history": history}
 
 
 def parse_args(argv: list[str] | None = None) -> TrainConfig:
