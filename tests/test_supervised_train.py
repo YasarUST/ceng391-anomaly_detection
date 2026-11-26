@@ -58,7 +58,8 @@ def test_final_run_uses_all_sup_train(fake_run):
     history = json.loads((run_dir / "history.json").read_text())
     assert len(history) == 1 and history[0]["val_auroc"] is None  # one class -> undefined
 
-    model = load_resnet50(result["final_ckpt"])
+    model, config = load_resnet50(result["final_ckpt"])
+    assert config["category"] == "metal_nut"
     with torch.no_grad():
         assert model(torch.zeros(1, 3, 64, 64)).shape == (1, 2)
 
