@@ -12,13 +12,16 @@ Protocol
   scores go straight into our metrics, exactly as for the supervised models.
 - No center crop: the whole image is scored, so border defects are not cut away.
 
-Writes ``<out_dir>/<category>/seed<N>/metrics.json`` and ``predictions.npz``.
+Writes ``metrics.json`` and ``predictions.npz`` to ``<local_dir>/<category>/seed<N>/`` and
+copies them to ``<out_dir>/<category>/seed<N>/``. Writing locally first is faster, and results
+are not lost if the Drive mount misbehaves.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -46,7 +49,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--data_root", required=True, help="folder that contains the categories")
     p.add_argument("--splits_dir", default="data/splits/mvtec")
     p.add_argument("--view_root", default="/content/views/mvtec")
-    p.add_argument("--out_dir", required=True)
+    p.add_argument("--out_dir", required=True, help="final copy of metrics/predictions (Drive)")
+    p.add_argument("--local_dir", default="/content/runs/patchcore",
+                   help="fast local disk for Anomalib/Lightning files and the first copy")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--image_size", type=int, default=256)
     p.add_argument("--eval_size", type=int, default=256, help="masks/maps are compared at this size")
@@ -130,7 +135,8 @@ def main() -> None:
         visualizer=False,
     )
 
-    run_dir = Path(args.out_dir) / args.category / f"seed{args.seed}"
+    run_name = Path(args.category) / f"seed{args.seed}"
+    run_dir = Path(args.local_dir) / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     engine = Engine(default_root_dir=str(run_dir / "anomalib"), accelerator="auto", devices=1)
 
@@ -175,16 +181,27 @@ def main() -> None:
         "fit_seconds": round(fit_seconds, 1),
         "predict_seconds": round(predict_seconds, 1),
         "config": {k: v for k, v in vars(args).items()
-                   if k not in {"data_root", "view_root", "out_dir"}},
+                   if k not in {"data_root", "view_root", "out_dir", "local_dir"}},
         **{k: round(v, 4) for k, v in results.items()},
     }
+    print(json.dumps(summary, indent=2))  # print first: results survive any I/O error below
 
-    (run_dir / "metrics.json").write_text(json.dumps(summary, indent=2))
-    np.savez_compressed(run_dir / "predictions.npz", paths=test["path"].to_numpy(),
+    files = {"metrics.json": run_dir / "metrics.json",
+             "predictions.npz": run_dir / "predictions.npz"}
+    files["metrics.json"].write_text(json.dumps(summary, indent=2))
+    np.savez_compressed(files["predictions.npz"], paths=test["path"].to_numpy(),
                         labels=labels, scores=scores, maps=maps.astype(np.float16),
                         val_scores=np.array(val_scores))
-    print(json.dumps(summary, indent=2))
-    print("saved to", run_dir)
+    print("saved locally to", run_dir)
+
+    final_dir = Path(args.out_dir) / run_name
+    try:
+        final_dir.mkdir(parents=True, exist_ok=True)
+        for name, src in files.items():
+            shutil.copyfile(src, final_dir / name)
+        print("copied to", final_dir)
+    except OSError as err:
+        print(f"WARNING: could not copy to {final_dir} ({err}); files are still in {run_dir}")
 
 
 if __name__ == "__main__":
