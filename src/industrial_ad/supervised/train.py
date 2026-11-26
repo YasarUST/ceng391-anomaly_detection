@@ -7,9 +7,16 @@ Example (Colab):
         --out_root /content/drive/MyDrive/391/checkpoints
 
 Writes to ``<out_root>/resnet50/<category>/seed<N>/``:
-    best.pt       weights of the epoch with the lowest validation loss
+    final.pt      weights after the last epoch  <- the model used for predict / eval
+    best.pt       weights of the epoch with the lowest validation loss (comparison only)
     config.json   every setting used for the run
     history.json  per-epoch train loss / val loss / val AUROC
+
+Why the last epoch and not the "best" one: the validation set is tiny (e.g. metal_nut: 22
+normal + 8 defective), so val AUROC saturates at 1.0 and val loss jumps from epoch to epoch;
+picking the extreme of such a noisy curve mostly picks noise. Training for a fixed number of
+epochs with a cosine schedule and keeping the final weights is the more reliable choice here.
+Validation is still logged every epoch to check that training behaves.
 
 Training data   : ``train`` (normal) + ``sup_train`` minus its held-out 20 % (defective).
 Validation data : ``val`` (normal) + ``sup_val`` (the held-out 20 % of ``sup_train``).
@@ -40,6 +47,7 @@ from industrial_ad.supervised.dataset import (
 from industrial_ad.supervised.resnet import NUM_CLASSES, build_resnet50
 
 MODEL_NAME = "resnet50"
+FINAL_CKPT = "final.pt"
 
 
 @dataclass
@@ -159,19 +167,24 @@ def train(cfg: TrainConfig) -> dict:
         print(f"epoch {epoch:3d}/{cfg.epochs}  train_loss={train_loss:.4f}  "
               f"val_loss={val_loss:.4f}  val_auroc={val_auroc:.4f}  ({time.time() - t0:.0f}s)")
 
-        # Model selection on validation loss: it uses the predicted probabilities, not just
-        # their ranking, so it moves smoothly instead of jumping between 0.99 and 1.0.
+        # best.pt is kept for comparison only; the small val set makes it noisy (see docstring).
         if val_loss < best_loss:
             best_loss, best_epoch = val_loss, epoch
-            torch.save({"model_state": model.state_dict(), "epoch": epoch,
-                        "val_loss": val_loss, "val_auroc": val_auroc, "config": asdict(cfg)},
-                       run_dir / "best.pt")
+            _save(model, cfg, history[-1], run_dir / "best.pt")
 
         (run_dir / "history.json").write_text(json.dumps(history, indent=2))
 
-    print(f"best epoch {best_epoch}  val_loss={best_loss:.4f}  saved to {run_dir / 'best.pt'}")
-    return {"best_epoch": best_epoch, "best_val_loss": best_loss, "run_dir": str(run_dir),
-            "history": history}
+    # The model actually used downstream: weights after the last epoch, when the cosine
+    # schedule has brought the learning rate to ~0 and training has settled.
+    _save(model, cfg, history[-1], run_dir / FINAL_CKPT)
+    print(f"final model (epoch {cfg.epochs}) saved to {run_dir / FINAL_CKPT}  "
+          f"[lowest val_loss was epoch {best_epoch}: {best_loss:.4f}, kept as best.pt]")
+    return {"final_ckpt": str(run_dir / FINAL_CKPT), "best_epoch": best_epoch,
+            "best_val_loss": best_loss, "run_dir": str(run_dir), "history": history}
+
+
+def _save(model: nn.Module, cfg: TrainConfig, metrics: dict, path: Path) -> None:
+    torch.save({"model_state": model.state_dict(), **metrics, "config": asdict(cfg)}, path)
 
 
 def parse_args(argv: list[str] | None = None) -> TrainConfig:

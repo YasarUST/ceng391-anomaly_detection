@@ -49,11 +49,11 @@ def test_train_smoke_writes_checkpoint(fake_run):
     result = train(fake_run)
     run_dir = Path(result["run_dir"])
     assert run_dir == Path(fake_run.out_root) / "resnet50" / "metal_nut" / "seed42"
-    for name in ("best.pt", "config.json", "history.json"):
+    for name in ("final.pt", "best.pt", "config.json", "history.json"):
         assert (run_dir / name).is_file()
     assert len(json.loads((run_dir / "history.json").read_text())) == 1
 
-    model = load_resnet50(run_dir / "best.pt")
+    model = load_resnet50(result["final_ckpt"])
     with torch.no_grad():
         assert model(torch.zeros(1, 3, 64, 64)).shape == (1, 2)
 
@@ -66,6 +66,14 @@ def test_best_checkpoint_is_lowest_val_loss_epoch(fake_run):
     ckpt = torch.load(Path(result["run_dir"]) / "best.pt", weights_only=False)
     assert result["best_epoch"] == ckpt["epoch"] == expected
     assert ckpt["val_loss"] == min(losses)
+
+
+def test_final_checkpoint_is_last_epoch(fake_run):
+    fake_run.epochs = 3
+    result = train(fake_run)
+    ckpt = torch.load(result["final_ckpt"], weights_only=False)
+    assert ckpt["epoch"] == 3
+    assert ckpt["val_loss"] == result["history"][-1]["val_loss"]
 
 
 def test_parse_args_defaults():
