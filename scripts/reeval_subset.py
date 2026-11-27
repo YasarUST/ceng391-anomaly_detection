@@ -50,7 +50,9 @@ def reeval_run(run_dir: Path, df: pd.DataFrame) -> tuple[dict, dict]:
     # val did not change, so the threshold must come out the same as in the original run.
     val_scores = pred["val_scores"]
     threshold = threshold_from_normal(val_scores)
-    if not np.isclose(threshold, old["threshold"], rtol=1e-6, atol=0):
+    # Runs made before thresholds were stored unrounded keep a 4-decimal value.
+    saved = old["threshold"]
+    if not (np.isclose(threshold, saved, rtol=1e-6, atol=0) or round(threshold, 4) == saved):
         raise RuntimeError(f"{run_dir}: threshold {threshold} != saved {old['threshold']}")
 
     scores = pred["scores"][rows]
