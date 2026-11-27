@@ -4,10 +4,18 @@ Split protocol
 --------------
 - ``train``     : ``train/good`` minus the validation part. Anomaly models train on this only.
 - ``val``       : ``val_ratio`` of ``train/good`` (normal images only), used for threshold selection.
-- ``sup_train`` : ``sup_ratio`` of the defective test images, stratified by defect type.
-                  Supervised models train on this (plus ``train`` normals).
-- ``test``      : all ``test/good`` images + the remaining defective images.
+- ``sup_train`` : ``sup_ratio`` of the defective test images, stratified by defect type,
+                  + ``sup_good_ratio`` of ``test/good``. Supervised models train on this
+                  (plus ``train`` normals).
+- ``test``      : the remaining ``test/good`` images + the remaining defective images.
                   Every model, supervised or not, is evaluated on this shared set.
+
+Why some ``test/good`` images go to ``sup_train``: if every defective training image comes from
+``test/`` and every normal one from ``train/``, a supervised model can separate the classes by
+small acquisition differences between the two folders instead of by the defect (seen on carpet:
+every ``test/good`` image was predicted defective). With normals from both folders in
+``sup_train`` that shortcut no longer works. The normals are drawn from their own random stream,
+so ``sup_good_ratio`` never changes which defective images land in ``test``.
 
 Paths in the CSV are POSIX paths relative to the dataset root, so the same CSV works on
 Colab, Windows and Linux.
@@ -52,7 +60,8 @@ def _row(root: Path, img: Path, category: str, split: str, label: int, defect_ty
 
 
 def build_mvtec_split(root: str | Path, category: str, seed: int = 42,
-                      val_ratio: float = 0.1, sup_ratio: float = 0.5) -> pd.DataFrame:
+                      val_ratio: float = 0.1, sup_ratio: float = 0.5,
+                      sup_good_ratio: float = 0.3) -> pd.DataFrame:
     """Scan one MVTec AD category folder and return its split as a DataFrame."""
     root = Path(root)
     cat_dir = root / category
@@ -75,8 +84,13 @@ def build_mvtec_split(root: str | Path, category: str, seed: int = 42,
         images = _list_images(type_dir)
 
         if defect_type == "good":
-            for img in images:
-                rows.append(_row(root, img, category, "test", 0, "good", None))
+            # Separate stream: drawing from ``rng`` here would shift the defect draws below.
+            good_rng = np.random.default_rng([seed, zlib.crc32(category.encode()), 1])
+            n_sup_good = int(len(images) * sup_good_ratio)
+            sup_good_idx = set(good_rng.permutation(len(images))[:n_sup_good].tolist())
+            for i, img in enumerate(images):
+                split = "sup_train" if i in sup_good_idx else "test"
+                rows.append(_row(root, img, category, split, 0, "good", None))
             continue
 
         # Stratified by defect type: split each type separately so both halves contain every

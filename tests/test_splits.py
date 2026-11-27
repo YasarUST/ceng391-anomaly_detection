@@ -31,7 +31,12 @@ def test_split_follows_protocol(fake_mvtec):
     check_split(df)
 
     counts = df.groupby("split").size().to_dict()
-    assert counts == {"train": 18, "val": 2, "sup_train": 3 + 2, "test": 6 + 4 + 2}
+    # sup_train: floor(7/2) + floor(4/2) defects + floor(6 * 0.3) normals from test/good.
+    assert counts == {"train": 18, "val": 2, "sup_train": 3 + 2 + 1, "test": 5 + 4 + 2}
+
+    # sup_train has normals from test/good, so "came from test/" no longer means "defective".
+    sup_good = df[(df.split == "sup_train") & (df.label == 0)]
+    assert len(sup_good) == 1 and sup_good["path"].str.contains("/test/good/").all()
 
     # Stratified: each defect type appears in both sup_train and test.
     for split in ("sup_train", "test"):
@@ -48,6 +53,21 @@ def test_split_is_deterministic(fake_mvtec):
     c = build_mvtec_split(fake_mvtec, "metal_nut", seed=7)
     pd.testing.assert_frame_equal(a, b)
     assert not a["split"].equals(c["split"])
+
+
+def test_sup_good_ratio_keeps_defect_split(fake_mvtec):
+    """Moving normals must not change which defective images are in test."""
+    old = build_mvtec_split(fake_mvtec, "metal_nut", seed=42, sup_good_ratio=0.0)
+    new = build_mvtec_split(fake_mvtec, "metal_nut", seed=42, sup_good_ratio=0.3)
+    pd.testing.assert_frame_equal(old[old.label == 1], new[new.label == 1])
+    pd.testing.assert_frame_equal(old[old.split.isin(["train", "val"])],
+                                  new[new.split.isin(["train", "val"])])
+    assert (old.loc[old.label == 0, "split"] != "sup_train").all()
+
+    # New test set = old test set minus the moved normals.
+    old_test, new_test = set(old[old.split == "test"].path), set(new[new.split == "test"].path)
+    assert new_test < old_test
+    assert old_test - new_test == set(new[(new.split == "sup_train") & (new.label == 0)].path)
 
 
 def test_missing_mask_raises(fake_mvtec):

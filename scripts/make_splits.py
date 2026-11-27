@@ -23,6 +23,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--val_ratio", type=float, default=0.1)
     parser.add_argument("--sup_ratio", type=float, default=0.5)
+    parser.add_argument("--sup_good_ratio", type=float, default=0.3,
+                        help="share of test/good moved to sup_train (0 = old protocol)")
     args = parser.parse_args()
 
     root = Path(args.data_root)
@@ -31,7 +33,8 @@ def main() -> None:
         categories = sorted(p.name for p in root.iterdir() if (p / "train" / "good").is_dir())
 
     for category in categories:
-        df = build_mvtec_split(root, category, args.seed, args.val_ratio, args.sup_ratio)
+        df = build_mvtec_split(root, category, args.seed, args.val_ratio, args.sup_ratio,
+                               args.sup_good_ratio)
         check_split(df)
         out_csv = Path(args.out_dir) / f"{category}.csv"
         save_split(df, out_csv)
