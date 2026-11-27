@@ -39,6 +39,9 @@ Pass the dataset path to scripts with `--data_root`; never hard-code local paths
 - 10% of `train/good` is held out as a normal validation set (threshold selection).
 - Defective test images are split 50/50, stratified by defect type, into
   `sup_train` (supervised training) and the shared `test` set.
+- 30% of `test/good` also goes to `sup_train` (label 0). Without it, every defective training
+  image comes from `test/` and every normal one from `train/`, and a supervised model can learn
+  the folder instead of the defect. The defective split does not depend on this ratio.
 - Splits are generated once with a fixed seed and committed to `data/splits/`.
   **All models are evaluated on the same `test` split.**
 

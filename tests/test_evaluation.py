@@ -61,14 +61,14 @@ def test_evaluate_split_protocol(fake_csv, tmp_path):
     p = BrightnessPredictor()
     result = evaluate_split(p, csv, root, eval_size=32, batch_size=4)
 
-    # 5 test/good + 2 defect types x 2 test images each.
-    assert result["n_test"] == 9 and result["n_test_defective"] == 4 and result["n_val"] == 2
+    # 4 test/good (floor(5 * 0.3) = 1 moved to sup_train) + 2 defect types x 2 test images each.
+    assert result["n_test"] == 8 and result["n_test_defective"] == 4 and result["n_val"] == 2
     assert p.threshold == result["threshold"]  # threshold set from val, ready for predict()
     for key in ("image_auroc", "best_f1", "f1", "pixel_auroc", "aupro"):
         assert 0.0 <= result[key] <= 1.0
     assert result["image_auroc"] == 1.0  # bright defects are trivially separable
     a = result["arrays"]
-    assert a["maps"].shape == (9, 32, 32)
+    assert a["maps"].shape == (8, 32, 32)
     assert list(a["paths"]) == sorted(a["paths"])  # same order as run_anomaly.py
 
     out = save_evaluation(result, tmp_path / "out", {"model": "brightness"})

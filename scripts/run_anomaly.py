@@ -37,6 +37,7 @@ from lightning.pytorch import seed_everything
 from torchvision.transforms import v2
 
 from industrial_ad.anomaly.views import build_folder_view, count_view, link_name
+from industrial_ad.data.masks import load_mask
 from industrial_ad.data.splits import load_split
 from industrial_ad.eval.metrics import evaluate, threshold_from_normal
 
@@ -115,15 +116,6 @@ def collect(predictions) -> dict[str, tuple[float, np.ndarray]]:
         for path, score, amap in zip(batch.image_path, scores, maps):
             out[Path(path).name] = (float(score), amap)
     return out
-
-
-def load_mask(path: str, size: int) -> np.ndarray:
-    if not path:
-        return np.zeros((size, size), dtype=np.uint8)
-    mask = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
-    if mask is None:
-        raise FileNotFoundError(path)
-    return (cv2.resize(mask, (size, size), interpolation=cv2.INTER_NEAREST) > 0).astype(np.uint8)
 
 
 def resize_map(amap: np.ndarray, size: int) -> np.ndarray:

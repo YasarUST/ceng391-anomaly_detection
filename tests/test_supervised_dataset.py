@@ -89,9 +89,11 @@ def test_split_sup_train_is_stratified_and_leak_free(split_df):
             == split_df.loc[split_df["split"] != "sup_train", "split"]).all()
     assert (out["split"] == "test").sum() == (split_df["split"] == "test").sum()
 
-    # Every defect type keeps images on both sides.
+    # Every defect type keeps images on both sides. (sup_train also holds test/good normals,
+    # so look at defective rows only.)
     for split in ("sup_train", SUP_VAL):
-        assert set(out.loc[out["split"] == split, "defect_type"]) == {"scratch", "bent"}
+        defects = out[(out["split"] == split) & (out["label"] == 1)]
+        assert set(defects["defect_type"]) == {"scratch", "bent"}
 
     # Training and validation sets built the way train.py builds them share no image,
     # and neither touches test.
